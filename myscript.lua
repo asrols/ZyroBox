@@ -1,4 +1,4 @@
--- ZyroBox | Full Stage 1 + Stage 2 (5s Fake + Real Load, Compact Toasts, Yellow Float, Red Kill)
+-- ZyroBox | Instant Fix Full Code (Safe Parent + Hard Timeout + Skip Fallback)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Stats = game:GetService("Stats")
@@ -7,12 +7,23 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+local playerGui = player:WaitForChild("PlayerGui", 5)
+
+local function getGuiParent()
+	if gethui then
+		local ok, hui = pcall(gethui)
+		if ok and hui then return hui end
+	end
+	return playerGui
+end
+
+local guiParent = getGuiParent()
 
 local ICON_ID = "rbxassetid://129530691027505"
 local BRAND_NAME = "ZyroBox"
 local TAGLINE = "Precision Modular Suite"
 local FAKE_LOAD_SECONDS = 5
+local HARD_TIMEOUT_SECONDS = 9
 local MAX_TOASTS = 3
 local DEFAULT_DURATION = 4.5
 
@@ -37,13 +48,18 @@ local function getRuntimeInfo()
 	return name, ver
 end
 
-for _, name in ipairs({ "ZyroBox_BootUI", "ZyroBox_HubUI" }) do
-	local old = playerGui:FindFirstChild(name)
-	if old then old:Destroy() end
+for _, parent in ipairs({ playerGui, guiParent }) do
+	if parent then
+		for _, name in ipairs({ "ZyroBox_BootUI", "ZyroBox_HubUI" }) do
+			local old = parent:FindFirstChild(name)
+			if old then pcall(function() old:Destroy() end) end
+		end
+	end
 end
 
 local connections = {}
 local isKilled = false
+local bootFinished = false
 
 local function trackConn(conn)
 	table.insert(connections, conn)
@@ -51,13 +67,17 @@ local function trackConn(conn)
 end
 
 local function tween(inst, dur, props, style, dir)
-	local t = TweenService:Create(
-		inst,
-		TweenInfo.new(dur, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out),
-		props
-	)
-	t:Play()
-	return t
+	local ok, t = pcall(function()
+		return TweenService:Create(
+			inst,
+			TweenInfo.new(dur, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out),
+			props
+		)
+	end)
+	if ok and t then
+		pcall(function() t:Play() end)
+		return t
+	end
 end
 
 local function corner(parent, r)
@@ -80,8 +100,8 @@ screenGui.Name = "ZyroBox_HubUI"
 screenGui.IgnoreGuiInset = true
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.DisplayOrder = 2147483647
-screenGui.Parent = playerGui
+screenGui.DisplayOrder = 1000
+screenGui.Parent = guiParent
 
 local blur = Instance.new("BlurEffect")
 blur.Name = "ZyroBox_BootBlur"
@@ -104,9 +124,7 @@ local function layoutToasts()
 	for i = #activeToasts, 1, -1 do
 		local e = activeToasts[i]
 		local h = 54
-		pcall(function()
-			tween(e.frame, 0.2, { Position = UDim2.new(1, 0, 1, -y - h) })
-		end)
+		tween(e.frame, 0.2, { Position = UDim2.new(1, 0, 1, -y - h) })
 		y += h + 6
 	end
 end
@@ -115,26 +133,22 @@ local function removeToast(entry, instant)
 	local idx = table.find(activeToasts, entry)
 	if idx then table.remove(activeToasts, idx) end
 	entry.alive = false
-	if entry.keyConn then
-		pcall(function() entry.keyConn:Disconnect() end)
-	end
+	if entry.keyConn then pcall(function() entry.keyConn:Disconnect() end) end
 
 	if instant then
-		if entry.frame then entry.frame:Destroy() end
+		if entry.frame then pcall(function() entry.frame:Destroy() end) end
 		layoutToasts()
 		return
 	end
 
-	local ok, out = pcall(function()
-		return tween(entry.frame, 0.2, { Position = UDim2.new(1, 310, 1, entry.frame.Position.Y.Offset) })
-	end)
+	local out = tween(entry.frame, 0.2, { Position = UDim2.new(1, 310, 1, entry.frame.Position.Y.Offset) })
 	layoutToasts()
-	if ok and out then
+	if out then
 		out.Completed:Once(function()
-			if entry.frame then entry.frame:Destroy() end
+			if entry.frame then pcall(function() entry.frame:Destroy() end) end
 		end)
 	elseif entry.frame then
-		entry.frame:Destroy()
+		pcall(function() entry.frame:Destroy() end)
 	end
 end
 
@@ -222,9 +236,7 @@ local function pushToast(titleText, bodyText, duration)
 		end
 	end)
 
-	pcall(function()
-		tween(bar, duration, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
-	end)
+	tween(bar, duration, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
 	task.delay(duration, function()
 		if entry.alive then removeToast(entry, false) end
 	end)
@@ -243,7 +255,7 @@ backdrop.Parent = screenGui
 local center = Instance.new("Frame")
 center.AnchorPoint = Vector2.new(0.5, 0.5)
 center.Position = UDim2.fromScale(0.5, 0.5)
-center.Size = UDim2.fromOffset(300, 210)
+center.Size = UDim2.fromOffset(300, 236)
 center.BackgroundTransparency = 1
 center.Parent = backdrop
 
@@ -306,6 +318,17 @@ statusLbl.TextColor3 = Color3.fromRGB(145, 160, 180)
 statusLbl.TextSize = 11
 statusLbl.LayoutOrder = 5
 statusLbl.Parent = center
+
+local skipBootBtn = Instance.new("TextButton")
+skipBootBtn.Size = UDim2.fromOffset(82, 24)
+skipBootBtn.BackgroundColor3 = Color3.fromRGB(30, 38, 54)
+skipBootBtn.Font = Enum.Font.GothamBold
+skipBootBtn.Text = "Skip Boot"
+skipBootBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
+skipBootBtn.TextSize = 10
+skipBootBtn.LayoutOrder = 6
+skipBootBtn.Parent = center
+corner(skipBootBtn, 6)
 
 -- Floating Yellow Icon
 local floatBtn = Instance.new("ImageButton")
@@ -720,9 +743,7 @@ local openDrop = true
 dropBtn.MouseButton1Click:Connect(function()
 	openDrop = not openDrop
 	dropBtn.Text = openDrop and "  Dashboard Details (HP, Speed, Age)  ▾" or "  Dashboard Details (HP, Speed, Age)  ▸"
-	pcall(function()
-		tween(dropPanel, 0.2, { Size = UDim2.new(1, 0, 0, openDrop and 96 or 0) })
-	end)
+	tween(dropPanel, 0.2, { Size = UDim2.new(1, 0, 0, openDrop and 96 or 0) })
 end)
 
 -- Local Fake Identity
@@ -786,9 +807,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
 		local ok, item = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"] end)
 		if ok and item then ms = tonumber(item:GetValue()) or 0 end
 		local norm = math.clamp(ms / 250, 0, 1)
-		pcall(function()
-			tween(pingBall, 0.2, { Position = UDim2.new(0.5, 0, 0.82 - norm * 0.52, 0) })
-		end)
+		tween(pingBall, 0.2, { Position = UDim2.new(0.5, 0, 0.82 - norm * 0.52, 0) })
 		pingBall.BackgroundColor3 = ms < 90 and Color3.fromRGB(74, 222, 128)
 			or (ms < 180 and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(239, 68, 68))
 		pingText.Text = ("PING %.0f ms"):format(ms)
@@ -796,71 +815,53 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
 		table.remove(pingHist, 1)
 		table.insert(pingHist, math.clamp(6 + norm * 32, 6, 38))
 		for i = 1, BAR_COUNT do
-			pcall(function()
-				tween(waveBars[i], 0.18, { Size = UDim2.fromOffset(6, pingHist[i]) })
-			end)
+			tween(waveBars[i], 0.18, { Size = UDim2.fromOffset(6, pingHist[i]) })
 		end
 	end
 end))
 
--- Real Load Tasks (runs AFTER 5s fake load)
-local realTasks = {
-	{ label = "Verifying game state...", run = function() if not game:IsLoaded() then game.Loaded:Wait() end end },
-	{ label = "Binding profile & runtime...", run = function() getGameProfile(); getRuntimeInfo() end },
-	{ label = "Mounting ZyroBox modules...", run = function() player:WaitForChild("PlayerGui") end },
-}
-
-local function runBootSequence()
-	pcall(function()
-		tween(blur, 0.25, { Size = 8 })
-	end)
-
-	-- Phase 1: Fake Load (5s -> 0% to 65%)
-	local startClock = os.clock()
-	while (os.clock() - startClock) < FAKE_LOAD_SECONDS do
-		if isKilled then return end
-		local ratio = math.clamp((os.clock() - startClock) / FAKE_LOAD_SECONDS, 0, 1)
-		fill.Size = UDim2.fromScale(ratio * 0.65, 1)
-		statusLbl.Text = ("Warming up... %.1fs"):format(math.max(0, FAKE_LOAD_SECONDS - (os.clock() - startClock)))
-		task.wait(0.05)
-	end
-
-	-- Phase 2: Real Load (65% -> 100%)
-	for i, item in ipairs(realTasks) do
-		if isKilled then return end
-		statusLbl.Text = item.label
-		local ok, err = pcall(item.run)
-		if not ok then
-			warn("[ZyroBox] Task error:", err)
-		end
-		local realRatio = 0.65 + (i / math.max(1, #realTasks)) * 0.35
-		pcall(function()
-			tween(fill, 0.2, { Size = UDim2.fromScale(realRatio, 1) })
-		end)
-		task.wait(0.05)
-	end
-
-	if isKilled then return end
-	statusLbl.Text = "Ready"
-	task.wait(0.15)
-
-	pcall(function()
-		tween(blur, 0.25, { Size = 0 })
-	end)
-	if backdrop then
-		backdrop:Destroy()
-	end
-
+local function finishBoot()
+	if bootFinished or isKilled then return end
+	bootFinished = true
+	pcall(function() tween(blur, 0.2, { Size = 0 }) end)
+	if backdrop then pcall(function() backdrop:Destroy() end) end
 	hub.Visible = true
 	pushToast("ZyroBox Ready", "Welcome to ZyroBox. Press C or X.", 4.5)
 	pushToast("Profile", ("%s (%s)"):format(profileName, profileMode), 4.5)
 end
 
+skipBootBtn.MouseButton1Click:Connect(finishBoot)
+
+local realTasks = {
+	{ label = "Verifying game state...", run = function() if not game:IsLoaded() then game.Loaded:Wait() end end },
+	{ label = "Binding profile & runtime...", run = function() getGameProfile(); getRuntimeInfo() end },
+	{ label = "Mounting ZyroBox modules...", run = function() return playerGui end },
+}
+
+task.delay(HARD_TIMEOUT_SECONDS, finishBoot)
+
 task.spawn(function()
-	local ok, err = pcall(runBootSequence)
-	if not ok then
-		warn("[ZyroBox] Boot fallback triggered:", err)
-		if backdrop then pcall(function() backdrop:Destroy() end) end
-		hub.Visible = true
+	pcall(function() tween(blur, 0.25, { Size = 8 }) end)
+
+	local startClock = os.clock()
+	while not bootFinished and not isKilled and (os.clock() - startClock) < FAKE_LOAD_SECONDS do
+		local rem = math.max(0, FAKE_LOAD_SECONDS - (os.clock() - startClock))
+		local ratio = math.clamp((os.clock() - startClock) / FAKE_LOAD_SECONDS, 0, 1)
+		fill.Size = UDim2.fromScale(ratio * 0.65, 1)
+		statusLbl.Text = ("Warming up... %.1fs"):format(rem)
+		task.wait(0.05)
 	end
+
+	for i, item in ipairs(realTasks) do
+		if bootFinished or isKilled then break end
+		statusLbl.Text = item.label
+		local ok, err = pcall(item.run)
+		if not ok then warn("[ZyroBox] Task:", err) end
+		fill.Size = UDim2.fromScale(0.65 + (i / #realTasks) * 0.35, 1)
+		task.wait(0.05)
+	end
+
+	statusLbl.Text = "Ready"
+	task.wait(0.1)
+	finishBoot()
 end)
